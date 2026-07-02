@@ -1,3 +1,13 @@
+import { Capacitor } from "@capacitor/core"
+
+import { localDataSource } from "./datasource/local"
+import type {
+  DataSource,
+  SearchController,
+  SearchEventHandler,
+  SearchStartParams,
+} from "./datasource/types"
+
 export interface ProductInfo {
   status: "in_stock" | "out_of_stock" | "not_carried" | "error"
   name: string | null
@@ -56,11 +66,18 @@ export interface SearchSummary {
   stores: number
 }
 
+export interface AppConfig {
+  auth_required: boolean
+  max_radius_km: number
+}
+
+export type { SearchController, SearchEventHandler, SearchStartParams }
+
 // -- access token ----------------------------------------------------------
-// A private instance is opened via an invite link carrying ?token=…; we stash
-// it, strip it from the URL (so it doesn't linger in bookmarks/screenshots),
-// and send it on every call. EventSource can't set headers, so search reads it
-// from the query string instead — see tokenQuery().
+// A private (web) instance is opened via an invite link carrying ?token=…; we
+// stash it, strip it from the URL (so it doesn't linger in bookmarks/
+// screenshots), and send it on every call. Tokens are a shared-server concept —
+// the standalone Android build never uses them.
 
 const TOKEN_KEY = "zf_token"
 
@@ -92,14 +109,9 @@ export function tokenQuery(): string {
   return token ? `&token=${encodeURIComponent(token)}` : ""
 }
 
-export interface AppConfig {
-  auth_required: boolean
-  max_radius_km: number
-}
-
-export function getConfig() {
-  return request<AppConfig>("/api/config")
-}
+// -- HTTP data source (web) ------------------------------------------------
+// Talks to the FastAPI backend exactly as before. On Android this whole path is
+// bypassed for the on-device engine (localDataSource).
 
 async function request<T>(input: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
@@ -117,30 +129,106 @@ async function request<T>(input: string, init: RequestInit = {}): Promise<T> {
   return res.json()
 }
 
+const httpDataSource: DataSource = {
+  getConfig() {
+    return request<AppConfig>("/api/config")
+  },
+
+  resolveLink(url, coords) {
+    return request<ResolveResponse>("/api/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, lat: coords?.lat, lng: coords?.lng }),
+    })
+  },
+
+  geocode(q) {
+    return request<GeocodeResponse>(`/api/geocode?q=${encodeURIComponent(q)}`)
+  },
+
+  suggestPlaces(q, signal) {
+    return request<{ suggestions: PlaceSuggestion[] }>(
+      `/api/suggest?q=${encodeURIComponent(q)}`,
+      { signal }
+    )
+  },
+
+  placeDetails(placeId, label) {
+    return request<GeocodeResponse>(
+      `/api/place?place_id=${encodeURIComponent(placeId)}&label=${encodeURIComponent(label)}`
+    )
+  },
+
+  search({ pvid, lat, lng, radiusKm, force }, onEvent): SearchController {
+    const qs = new URLSearchParams({
+      pvid,
+      lat: String(lat),
+      lng: String(lng),
+      radius_km: String(radiusKm),
+      force: force ? "true" : "false",
+    })
+    const source = new EventSource(`/api/search?${qs}${tokenQuery()}`)
+    // Once a search settles (done/error) we must stop listening, or EventSource
+    // auto-reconnects and silently reruns the whole search.
+    let settled = false
+    source.onmessage = (msg) => {
+      const event = JSON.parse(msg.data)
+      if (event.type === "done" || event.type === "error") {
+        settled = true
+        source.close()
+      }
+      onEvent(event)
+    }
+    source.onerror = () => {
+      if (settled) return
+      settled = true
+      source.close()
+      onEvent({ type: "error", message: "Connection to the server was lost." })
+    }
+    return {
+      cancel: () => {
+        settled = true
+        source.close()
+      },
+    }
+  },
+}
+
+// -- platform selection ----------------------------------------------------
+
+const dataSource: DataSource = Capacitor.isNativePlatform()
+  ? localDataSource
+  : httpDataSource
+
+export function getConfig(): Promise<AppConfig> {
+  return dataSource.getConfig()
+}
+
 export function resolveLink(
   url: string,
   coords?: { lat: number; lng: number } | null
-) {
-  return request<ResolveResponse>("/api/resolve", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url, lat: coords?.lat, lng: coords?.lng }),
-  })
+): Promise<ResolveResponse> {
+  return dataSource.resolveLink(url, coords)
 }
 
-export function geocode(q: string) {
-  return request<GeocodeResponse>(`/api/geocode?q=${encodeURIComponent(q)}`)
+export function geocode(q: string): Promise<GeocodeResponse> {
+  return dataSource.geocode(q)
 }
 
-export function suggestPlaces(q: string, signal?: AbortSignal) {
-  return request<{ suggestions: PlaceSuggestion[] }>(
-    `/api/suggest?q=${encodeURIComponent(q)}`,
-    { signal }
-  )
+export function suggestPlaces(
+  q: string,
+  signal?: AbortSignal
+): Promise<{ suggestions: PlaceSuggestion[] }> {
+  return dataSource.suggestPlaces(q, signal)
 }
 
-export function placeDetails(placeId: string, label: string) {
-  return request<GeocodeResponse>(
-    `/api/place?place_id=${encodeURIComponent(placeId)}&label=${encodeURIComponent(label)}`
-  )
+export function placeDetails(placeId: string, label: string): Promise<GeocodeResponse> {
+  return dataSource.placeDetails(placeId, label)
+}
+
+export function search(
+  params: SearchStartParams,
+  onEvent: SearchEventHandler
+): SearchController {
+  return dataSource.search(params, onEvent)
 }

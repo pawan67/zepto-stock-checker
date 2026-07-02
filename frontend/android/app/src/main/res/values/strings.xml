@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Zepto Finder</string>
+    <string name="title_activity_main">Zepto Finder</string>
+    <string name="package_name">com.zeptofinder.app</string>
+    <string name="custom_url_scheme">com.zeptofinder.app</string>
+</resources>
