@@ -6,3 +6,7 @@ node_modules/
 dist/
 .env
 backend/static/
+# Android release signing — private key + passwords, NEVER commit
+release-signing/
+*.keystore
+*.jks
