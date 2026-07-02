@@ -24,6 +24,32 @@ finishes in seconds.
   isolated in `backend/app/zepto.py`. Results stream over SSE.
 - **Frontend** — React + Vite + shadcn/ui + Leaflet (`frontend/`), served as
   static files by the backend in production.
+- **Android app** — the same frontend wrapped with Capacitor, running the Zepto
+  engine **on-device** (no backend, no proxy). See below.
+
+## Android app (standalone, no server)
+
+A fully standalone Android build where every Zepto request is made **from the
+user's own phone/IP** — so there's nothing central to host, pay a proxy for, or
+get IP-blocked, and it scales to everyone for free. The same React UI is reused
+via Capacitor; the Zepto logic (`backend/app/zepto.py` et al.) is ported to
+TypeScript in `frontend/src/lib/zepto/` and calls Zepto through a tiny native
+OkHttp plugin that dodges browser CORS and can read the `Set-Cookie` headers the
+store sweep needs. `frontend/src/lib/api.ts` picks the backend (web) or the
+on-device engine (Android) at runtime.
+
+Build an APK (or see the full guide, incl. release signing + GitHub Releases, in
+**[docs/ANDROID.md](docs/ANDROID.md)**):
+
+```bash
+cd frontend
+pnpm install && pnpm build
+npx cap sync android
+cd android && ./gradlew assembleDebug   # → app/build/outputs/apk/debug/app-debug.apk
+```
+
+The on-device engine is covered by a Vitest suite that ports the backend's
+pytest tests 1:1 (`cd frontend && pnpm test`).
 
 ## Development
 

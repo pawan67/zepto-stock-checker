@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
-  tokenQuery,
+  search as startSearch,
   type HomeResult,
+  type SearchController,
   type SearchSummary,
   type StoreResult,
 } from "@/lib/api"
@@ -39,11 +40,11 @@ export interface SearchParams {
 
 export function useSearch() {
   const [state, setState] = useState<SearchState>(INITIAL)
-  const sourceRef = useRef<EventSource | null>(null)
+  const controllerRef = useRef<SearchController | null>(null)
 
   const stop = useCallback(() => {
-    sourceRef.current?.close()
-    sourceRef.current = null
+    controllerRef.current?.cancel()
+    controllerRef.current = null
   }, [])
 
   const cancel = useCallback(() => {
@@ -59,77 +60,53 @@ export function useSearch() {
   useEffect(() => stop, [stop])
 
   const start = useCallback(
-    ({ pvid, lat, lng, radiusKm, force }: SearchParams) => {
+    (params: SearchParams) => {
       stop()
       setState({ ...INITIAL, phase: "searching" })
-      const qs = new URLSearchParams({
-        pvid,
-        lat: String(lat),
-        lng: String(lng),
-        radius_km: String(radiusKm),
-        force: force ? "true" : "false",
-      })
-      const source = new EventSource(`/api/search?${qs}${tokenQuery()}`)
-      sourceRef.current = source
-      source.onmessage = (msg) => {
-        const event = JSON.parse(msg.data)
+      // The transport (backend SSE on web, the on-device engine on Android) is
+      // chosen inside lib/api.ts; this hook only reduces the event stream.
+      controllerRef.current = startSearch(params, (event) => {
         switch (event.type) {
           case "home_result":
-            setState((s) => ({ ...s, home: event }))
+            setState((s) => ({ ...s, home: event as unknown as HomeResult }))
             break
           case "discovery_start":
             setState((s) => ({
               ...s,
-              discovery: { probed: 0, failed: 0, total: event.points_to_probe },
+              discovery: { probed: 0, failed: 0, total: event.points_to_probe as number },
             }))
             break
           case "discovery_progress":
             setState((s) => ({
               ...s,
               discovery: {
-                probed: event.probed,
-                failed: event.failed,
-                total: event.total,
+                probed: event.probed as number,
+                failed: event.failed as number,
+                total: event.total as number,
               },
             }))
             break
           case "checking":
-            setState((s) => ({ ...s, totalStores: event.total_stores }))
+            setState((s) => ({ ...s, totalStores: event.total_stores as number }))
             break
           case "store_result":
             setState((s) => ({
               ...s,
               totalStores: Math.max(s.totalStores, s.results.length + 1),
-              results: [...s.results, event],
+              results: [...s.results, event as unknown as StoreResult],
             }))
             break
           case "notice":
-            setState((s) => ({ ...s, notice: event.message }))
+            setState((s) => ({ ...s, notice: event.message as string }))
             break
           case "done":
-            // Close before React re-renders, or the browser auto-reconnects
-            // and silently reruns the whole search.
-            source.close()
-            setState((s) => ({ ...s, phase: "done", summary: event.summary }))
+            setState((s) => ({ ...s, phase: "done", summary: event.summary as SearchSummary }))
             break
           case "error":
-            source.close()
-            setState((s) => ({ ...s, phase: "error", error: event.message }))
+            setState((s) => ({ ...s, phase: "error", error: event.message as string }))
             break
         }
-      }
-      source.onerror = () => {
-        source.close()
-        setState((s) =>
-          s.phase === "searching"
-            ? {
-                ...s,
-                phase: "error",
-                error: "Connection to the server was lost.",
-              }
-            : s
-        )
-      }
+      })
     },
     [stop]
   )

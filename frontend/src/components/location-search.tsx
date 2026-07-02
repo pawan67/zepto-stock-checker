@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
+import { getCurrentPosition, geolocationSupported } from "@/lib/geolocation"
 import { placeDetails, suggestPlaces, type GeocodeResponse, type PlaceSuggestion } from "@/lib/api"
 
 interface LocationSearchProps {
@@ -72,31 +73,24 @@ export function LocationSearch({ coords, onCoords }: LocationSearchProps) {
     }
   }
 
-  function useGps() {
-    if (!navigator.geolocation) {
+  async function useGps() {
+    if (!geolocationSupported()) {
       setError("Geolocation isn't supported here — search for your area instead.")
       return
     }
     setBusy(true)
     setError(null)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        skipNextFetch.current = true
-        setQuery("Current location (GPS)")
-        setOpen(false)
-        onCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          label: "Current location (GPS)",
-        })
-        setBusy(false)
-      },
-      () => {
-        setError("Location access denied — search for your area instead.")
-        setBusy(false)
-      },
-      { enableHighAccuracy: true, timeout: 10_000 }
-    )
+    try {
+      const pos = await getCurrentPosition()
+      skipNextFetch.current = true
+      setQuery("Current location (GPS)")
+      setOpen(false)
+      onCoords({ lat: pos.lat, lng: pos.lng, label: "Current location (GPS)" })
+    } catch {
+      setError("Location access denied — search for your area instead.")
+    } finally {
+      setBusy(false)
+    }
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
