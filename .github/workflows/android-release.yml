@@ -1,0 +1,94 @@
+name: Release Android APK
+
+# Fires when you push a version tag (e.g. `git tag v1.0.1 && git push --tags`),
+# or manually from the Actions tab. Builds a signed release APK and attaches it
+# to a GitHub Release. One-time keystore setup is documented in docs/ANDROID.md.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag, e.g. v1.0.1"
+        required: true
+
+permissions:
+  contents: write # needed to create the Release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.version || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"   # strip leading v for versionName
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build web assets
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test           # the on-device engine parity suite must pass
+          pnpm build
+
+      - name: Sync Capacitor
+        working-directory: frontend
+        run: npx cap sync android
+
+      - name: Decode release keystore
+        working-directory: frontend/android/app
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+
+      - name: Build signed release APK
+        working-directory: frontend/android
+        env:
+          ZEPTO_KEYSTORE: release.keystore
+          ZEPTO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ZEPTO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ZEPTO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -PZEPTO_VERSION_NAME="${{ steps.ver.outputs.name }}" \
+            -PZEPTO_VERSION_CODE="${{ github.run_number }}"
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp frontend/android/app/build/outputs/apk/release/app-release.apk \
+             "out/zepto-finder-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Zepto Finder ${{ steps.ver.outputs.tag }}
+          files: out/zepto-finder-${{ steps.ver.outputs.tag }}.apk
+          body: |
+            Standalone Android APK — sideload it (enable "install unknown apps" once).
+            Every Zepto request runs on your own device/IP; no server needed.
+
+            **Install:** download the `.apk` below and open it, or
+            `adb install -r zepto-finder-${{ steps.ver.outputs.tag }}.apk`.

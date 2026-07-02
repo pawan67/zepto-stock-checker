@@ -69,42 +69,60 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Or open `frontend/android` in Android Studio and hit Run.
 
-## Release APK for GitHub Releases
+## Releasing — automated (GitHub Actions)
 
-The app is distributed as a **signed APK attached to GitHub Releases** (users
-sideload it — no Play Store review, no fees, fitting for an unofficial tool).
+Releases are **fully automated** by `.github/workflows/android-release.yml`:
+push a version tag and CI builds a signed APK and attaches it to a GitHub
+Release. `android/app/build.gradle` already reads the signing config from env
+vars / gradle properties, so **no keystore or password is ever committed**.
 
-1. Create a signing key once (keep the keystore + passwords private, never
-   commit them):
+### One-time setup
+
+1. Create a signing key (keep the keystore + passwords private — this same key
+   must sign every future release, or updates won't install over old ones):
 
    ```bash
    keytool -genkey -v -keystore zepto-finder.keystore \
      -alias zepto -keyalg RSA -keysize 2048 -validity 10000
    ```
 
-2. Point Gradle at it — e.g. via `~/.gradle/gradle.properties`:
-
-   ```properties
-   ZEPTO_KEYSTORE=/absolute/path/zepto-finder.keystore
-   ZEPTO_KEYSTORE_PASSWORD=…
-   ZEPTO_KEY_ALIAS=zepto
-   ZEPTO_KEY_PASSWORD=…
-   ```
-
-   and add a `signingConfig` to `android/app/build.gradle` reading those
-   properties for the `release` build type.
-
-3. Build and attach:
+2. Add four repository secrets (Settings → Secrets and variables → Actions, or
+   the `gh` CLI below — run from the repo):
 
    ```bash
-   ./gradlew assembleRelease
-   # → app/build/outputs/apk/release/app-release.apk
-   gh release create v1.0.0 app/build/outputs/apk/release/app-release.apk
+   base64 -w0 zepto-finder.keystore | gh secret set ANDROID_KEYSTORE_BASE64
+   gh secret set ANDROID_KEYSTORE_PASSWORD   # paste the store password
+   gh secret set ANDROID_KEY_ALIAS -b zepto
+   gh secret set ANDROID_KEY_PASSWORD        # paste the key password
    ```
 
-Bump `versionCode` / `versionName` in `android/app/build.gradle` for each
-release. (An in-app "update available" check against the GitHub Releases API is
-a nice future add.)
+   (On macOS `base64` has no `-w0`; use `base64 -i zepto-finder.keystore`.)
+
+### Cutting a release
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0     # or your remote name
+```
+
+CI runs the test suite, builds the web assets, signs the APK, and publishes a
+Release with `zepto-finder-v1.0.0.apk` attached. `versionName` comes from the
+tag and `versionCode` from the CI run number — no manual bumping. You can also
+trigger it by hand from the **Actions** tab (Run workflow → enter a version).
+
+### Building a release APK locally (optional)
+
+```bash
+cd frontend/android
+ZEPTO_KEYSTORE=/abs/path/zepto-finder.keystore \
+ZEPTO_KEYSTORE_PASSWORD=… ZEPTO_KEY_ALIAS=zepto ZEPTO_KEY_PASSWORD=… \
+  ./gradlew assembleRelease
+# → app/build/outputs/apk/release/app-release.apk
+```
+
+Without those vars set, `assembleRelease` still runs but produces an *unsigned*
+APK (`app-release-unsigned.apk`), which Android won't install — use the debug
+APK above for quick local testing instead.
 
 ## Tests
 

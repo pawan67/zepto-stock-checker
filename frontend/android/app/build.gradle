@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
 
+// Release signing is driven by env vars (CI) or gradle properties (local), so
+// no keystore or password ever lives in the repo. Unset → `assembleRelease`
+// just produces an unsigned APK. See .github/workflows/android-release.yml and
+// docs/ANDROID.md.
+def zeptoKeystore = System.getenv("ZEPTO_KEYSTORE") ?: project.findProperty("ZEPTO_KEYSTORE")
+// CI passes these from the release tag / run number; defaults are for local builds.
+def zeptoVersionName = (project.findProperty("ZEPTO_VERSION_NAME") ?: "1.0").toString()
+def zeptoVersionCode = (project.findProperty("ZEPTO_VERSION_CODE") ?: "1").toString().toInteger()
+
 android {
     namespace = "com.zeptofinder.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +16,8 @@ android {
         applicationId "com.zeptofinder.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode zeptoVersionCode
+        versionName zeptoVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +25,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (zeptoKeystore) {
+                storeFile file(zeptoKeystore)
+                storePassword System.getenv("ZEPTO_KEYSTORE_PASSWORD") ?: project.findProperty("ZEPTO_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ZEPTO_KEY_ALIAS") ?: project.findProperty("ZEPTO_KEY_ALIAS")
+                keyPassword System.getenv("ZEPTO_KEY_PASSWORD") ?: project.findProperty("ZEPTO_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (zeptoKeystore) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
